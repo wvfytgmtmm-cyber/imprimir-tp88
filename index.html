@@ -36,7 +36,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v14</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v15</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -296,8 +296,13 @@ function centro(u) { return { cx: u.rx + u.w / 2, cy: u.ry + u.h / 2 }; }
 function ponerAncho(d, cm, cx, cy) {   // cm de ancho; cx, cy = centro en puntos dentro del área
   const max = puntosACm(anchoMaximo(d)), pedido = cm;
   cm = Math.max(1, Math.min(max, cm));
+  const { area } = hoja(), antes = ubicar(d);
+  const adentro = antes.rx >= -1 && antes.ry >= -1 && antes.rx + antes.w <= area.w + 1 && antes.ry + antes.h <= area.h + 1;
   const nw = cmAPuntos(cm), nh = nw * d.img.height / d.img.width;
-  d.w = nw; d.x = cx - nw / 2; d.y = cy - nh / 2; fijar(d);
+  d.w = nw; d.x = cx - nw / 2; d.y = cy - nh / 2;
+  // si estaba dentro de la hoja, al agrandarlo se corre para que siga adentro
+  if (adentro) { d.x = Math.max(0, Math.min(d.x, area.w - nw)); d.y = Math.max(0, Math.min(d.y, area.h - nh)); }
+  fijar(d);
   avisoExtra = pedido > max + 0.05 ? "Ya es lo más grande que cabe en una hoja de " + hoja().largo + " cm. Para hacerlo más grande, sube el largo de la hoja." : "";
   actualizar();
 }
