@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v6</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v7</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -79,7 +79,8 @@
   <details>
     <summary>Avanzado (para pruebas)</summary>
     <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="180"></div>
-    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="4"></div>
+    <div class="fila"><label for="vel">Velocidad máxima (KB/s, 0 = sin límite)</label><input type="number" id="vel" min="0" max="200" value="30"></div>
+    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="1"></div>
     <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="0"></div>
     <div class="fila"><button class="chico" id="btnEstado">Consultar estado</button></div>
     <div id="registro"></div>
@@ -102,11 +103,11 @@ const $ = id => document.getElementById(id);
 const st = { img:null, posManual:false, px:0, py:0 };
 
 function guardar() {
-  try { localStorage.setItem("tp88v5", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
+  try { localStorage.setItem("tp88v7", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
 }
 function cargar() {
-  try { const g = JSON.parse(localStorage.getItem("tp88v5") || "{}");
-    for (const k of ["largo","densidad","trozo","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
+  try { const g = JSON.parse(localStorage.getItem("tp88v7") || "{}");
+    for (const k of ["largo","densidad","trozo","vel","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
 }
 
 function hoja() {
@@ -269,7 +270,7 @@ function cambiarAncho(d) {
 $("mas").onclick = () => cambiarAncho(0.5);
 $("menos").onclick = () => cambiarAncho(-0.5);
 $("centrar").onclick = () => { st.posManual = false; actualizar(); };
-for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
+for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "vel", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
 $("umbral").addEventListener("input", () => { $("umbralTxt").textContent = $("umbral").value; actualizar(); });
 document.querySelectorAll('input[name=modo]').forEach(r => r.addEventListener("change", () => { if (modo() === "max") st.posManual = false; actualizar(); }));
 window.addEventListener("resize", dibujar);
@@ -388,6 +389,7 @@ $("btnConectar").onclick = async () => {
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviar(datos, alAvanzar) {
   const trozo = Math.max(20, parseInt($("trozo").value) || 180), pausa = Math.max(0, parseInt($("pausa").value) || 0);
+  const vel = Math.max(0, parseFloat($("vel").value) || 0);
   let aLaVez = Math.max(1, Math.min(16, parseInt($("alavez").value) || 1));
   const sinRespuesta = escritura.properties.writeWithoutResponse;
   const escribir = p => sinRespuesta ? escritura.writeValueWithoutResponse(p) : escritura.writeValueWithResponse(p);
@@ -411,11 +413,12 @@ async function enviar(datos, alAvanzar) {
       i += trozo;
     }
     if (pausa) await dormir(pausa);
+    if (vel > 0) { const falta = i / (vel * 1024) * 1000 - (performance.now() - t0); if (falta > 1) await dormir(falta); }
     if (alAvanzar && (n++ % 10) === 0) alAvanzar(Math.min(i, datos.length) / datos.length);
   }
   alAvanzar && alAvanzar(1);
   const seg = (performance.now() - t0) / 1000;
-  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, trozo " + trozo + ", a la vez " + aLaVez + ", pausa " + pausa + ")");
+  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, trozo " + trozo + ", a la vez " + aLaVez + ", límite " + vel + " KB/s" + ", pausa " + pausa + ")");
 }
 
 $("btnEstado").onclick = async () => {
