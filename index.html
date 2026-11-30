@@ -36,7 +36,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v13</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v14</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -128,11 +128,13 @@ function hoja() {
 }
 function anchoMaximo(d) { const { area } = hoja(); return Math.min(area.w, area.h * d.img.width / d.img.height); }
 
-// Dónde va un diseño (en puntos de la hoja); siempre dentro del área imprimible
+// Dónde va un diseño (en puntos de la hoja). Puede salirse de la hoja (lo de afuera no se imprime),
+// pero siempre queda al menos 1 cm adentro para poder agarrarlo.
 function ubicar(d) {
   const { area } = hoja();
   const w = Math.max(cmAPuntos(1), Math.min(d.w, anchoMaximo(d))), h = w * d.img.height / d.img.width;
-  const x = Math.max(0, Math.min(d.x, area.w - w)), y = Math.max(0, Math.min(d.y, area.h - h));
+  const vw = Math.min(w, cmAPuntos(1)), vh = Math.min(h, cmAPuntos(1));
+  const x = Math.max(vw - w - MARGEN, Math.min(d.x, area.w + MARGEN - vw)), y = Math.max(vh - h - MARGEN, Math.min(d.y, area.h + MARGEN - vh));
   return { x: area.x + x, y: area.y + y, w, h, rx: x, ry: y };
 }
 function fijar(d) { const u = ubicar(d); d.w = u.w; d.x = u.rx; d.y = u.ry; }
@@ -199,17 +201,17 @@ function dibujar() {
   const { largo, alto, area } = hoja();
   const anchoCss = lienzo.clientWidth || 600;
   const dpr = window.devicePixelRatio || 1;
-  esc = (anchoCss - 50) / ANCHO;
-  let altoCss = alto * esc + 30;
+  esc = (anchoCss - 90) / ANCHO;       // deja borde alrededor para ver y agarrar lo que se sale
+  let altoCss = alto * esc + 70;
   const maximo = Math.max(300, window.innerHeight * 0.75);
-  if (altoCss > maximo) { altoCss = maximo; esc = (altoCss - 30) / alto; }
+  if (altoCss > maximo) { altoCss = maximo; esc = (altoCss - 70) / alto; }
   lienzo.width = anchoCss * dpr; lienzo.height = altoCss * dpr; lienzo.style.height = altoCss + "px";
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#555"; ctx.fillRect(0, 0, anchoCss, altoCss);
-  ox = (anchoCss - ANCHO * esc) / 2 + 10; oy = 22;
+  ox = (anchoCss - ANCHO * esc) / 2 + 10; oy = 38;
   ctx.fillStyle = "#fff"; ctx.fillRect(ox, oy, ANCHO * esc, alto * esc);
   ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText("Hoja 21 × " + largo + " cm", ox + ANCHO * esc / 2, 15);
+  ctx.fillText("Hoja 21 × " + largo + " cm", ox + ANCHO * esc / 2, 16);
   // regla
   ctx.strokeStyle = "#ccc"; ctx.fillStyle = "#ddd"; ctx.font = "10px sans-serif"; ctx.textAlign = "right";
   for (let c = 0; c <= largo; c++) {
@@ -233,15 +235,17 @@ function dibujar() {
     }
     ctx.drawImage(cachePuntos, ox, oy, ANCHO * esc, alto * esc);
   } else {
-    ctx.save(); ctx.globalCompositeOperation = "multiply";
-    for (const d of disenos) {
+    const pintar = () => { for (const d of disenos) {
       const u = ubicar(d);
       ctx.save();
       if ($("espejo").checked) { ctx.translate((ox + u.x * esc) * 2 + u.w * esc, 0); ctx.scale(-1, 1); }
       ctx.drawImage(d.img, ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc);
       ctx.restore();
-    }
-    ctx.restore();
+    } };
+    ctx.save(); ctx.globalAlpha = 0.3; pintar(); ctx.restore();          // lo que queda fuera, tenue
+    ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, ANCHO * esc, alto * esc); ctx.clip();
+    ctx.fillStyle = "#fff"; ctx.fillRect(ox, oy, ANCHO * esc, alto * esc);
+    ctx.globalCompositeOperation = "multiply"; pintar(); ctx.restore();
   }
   // marcos y números
   disenos.forEach((d, i) => {
@@ -268,7 +272,8 @@ function dibujar() {
   $("info").innerHTML = "Hoja: 21 × " + largo + " cm · " + disenos.length + " diseño" + (disenos.length > 1 ? "s" : "") +
     "<br>" + (disenos.length > 1 ? "Diseño " + (sel + 1) + ": " : "Diseño: ") + ancho + " ancho × " + altoD + " alto cm";
   const ppp = d.img.width / (u.w / PPP);
-  $("aviso").textContent = avisoExtra || (ppp < 120 ? "Ojo: la imagen tiene poca resolución para este tamaño y puede salir pixelada." : "");
+  const fuera = disenos.some(o => { const q = ubicar(o); return q.x < 0 || q.y < 0 || q.x + q.w > ANCHO || q.y + q.h > alto; });
+  $("aviso").textContent = avisoExtra || (fuera ? "Hay un diseño que se sale de la hoja: la parte de afuera no se imprime." : "") || (ppp < 120 ? "Ojo: la imagen tiene poca resolución para este tamaño y puede salir pixelada." : "");
 }
 function actualizar() { cachePuntos = null; guardar(); dibujar(); }
 
