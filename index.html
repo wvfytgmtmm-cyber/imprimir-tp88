@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v7</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v8</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -79,8 +79,9 @@
   <details>
     <summary>Avanzado (para pruebas)</summary>
     <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="180"></div>
+    <div class="fila"><label for="modo">Modo de envío</label><select id="modo"><option value="seguro">Seguro (confirma cada parte)</option><option value="rapido">Rápido FF02 (puede salir con rayas)</option></select></div>
     <div class="fila"><label for="vel">Velocidad máxima (KB/s, 0 = sin límite)</label><input type="number" id="vel" min="0" max="200" value="30"></div>
-    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="1"></div>
+    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="4"></div>
     <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="0"></div>
     <div class="fila"><button class="chico" id="btnEstado">Consultar estado</button></div>
     <div id="registro"></div>
@@ -103,11 +104,11 @@ const $ = id => document.getElementById(id);
 const st = { img:null, posManual:false, px:0, py:0 };
 
 function guardar() {
-  try { localStorage.setItem("tp88v7", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
+  try { localStorage.setItem("tp88v8", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
 }
 function cargar() {
-  try { const g = JSON.parse(localStorage.getItem("tp88v7") || "{}");
-    for (const k of ["largo","densidad","trozo","vel","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
+  try { const g = JSON.parse(localStorage.getItem("tp88v8") || "{}");
+    for (const k of ["largo","densidad","trozo","modo","vel","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
 }
 
 function hoja() {
@@ -270,7 +271,7 @@ function cambiarAncho(d) {
 $("mas").onclick = () => cambiarAncho(0.5);
 $("menos").onclick = () => cambiarAncho(-0.5);
 $("centrar").onclick = () => { st.posManual = false; actualizar(); };
-for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "vel", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
+for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "modo", "vel", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
 $("umbral").addEventListener("input", () => { $("umbralTxt").textContent = $("umbral").value; actualizar(); });
 document.querySelectorAll('input[name=modo]').forEach(r => r.addEventListener("change", () => { if (modo() === "max") st.posManual = false; actualizar(); }));
 window.addEventListener("resize", dibujar);
@@ -285,7 +286,7 @@ $("archivo").addEventListener("change", e => {
 // ---------- Bluetooth ----------
 const SERVICIOS = [0xff00, 0xff10, 0xfff0, 0xffe0, 0xae30, 0xfee7, 0x18f0, 0xe0ff,
   "49535343-fe7d-4ae5-8fa9-9fafd205e455", "e7810a71-73ae-499d-8c15-faa9aef0c3f2"];
-let disp = null, escritura = null;
+let disp = null, escritura = null, canalSeguro = null, canalRapido = null;
 function log(t) { const r = $("registro"); r.textContent += t + "\n"; r.scrollTop = r.scrollHeight; }
 function estado(t, ok) { $("estado").textContent = t; $("estado").className = ok ? "ok" : ""; }
 
@@ -359,7 +360,7 @@ $("btnConectar").onclick = async () => {
     paso = "leer los canales Bluetooth";
     const servicios = await leerServicios(srv);
     if (!servicios.length) throw new Error("no encontré ningún canal Bluetooth conocido");
-    let elegida = null, notaElegida = 0;
+    canalSeguro = null; canalRapido = null;
     for (const s of servicios) {
       log("Servicio " + s.uuid);
       let cars = []; try { cars = await s.getCharacteristics(); } catch (e) { log("  (sin características) " + e.message); }
@@ -368,14 +369,14 @@ $("btnConectar").onclick = async () => {
         log("  " + c.uuid + (p.write ? " write" : "") + (p.writeWithoutResponse ? " writeNR" : "") + (p.notify ? " notify" : ""));
         if (p.notify) { try { await c.startNotifications(); c.addEventListener("characteristicvaluechanged", ev => {
           log("← " + Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ")); }); } catch (e) {} }
-        // preferir FF02 sin respuesta (el canal de Phomemo), luego cualquiera sin respuesta, luego con respuesta
-        const nota = (p.writeWithoutResponse ? 2 : p.write ? 1 : 0) + (/^(0000)?ff02/i.test(c.uuid) ? 10 : 0);
-        if (nota && nota > notaElegida) { elegida = c; notaElegida = nota; }
+        // seguro: el primero que confirma cada envío (49535343-6DAA, imprimió bien); rápido: FF02 sin confirmación
+        if (p.write && !canalSeguro) canalSeguro = c;
+        if (p.writeWithoutResponse && /^(0000)?ff02/i.test(c.uuid)) canalRapido = c;
       }
     }
-    if (!elegida) throw new Error("La impresora no tiene un canal de escritura conocido. Mira el registro en Avanzado.");
-    escritura = elegida;
-    log("Escribo en " + elegida.uuid + (elegida.properties.writeWithoutResponse ? " (rápido, sin respuesta)" : " (con respuesta)"));
+    escritura = canalSeguro || canalRapido;
+    if (!escritura) throw new Error("La impresora no tiene un canal de escritura conocido. Mira el registro en Avanzado.");
+    log("Canal seguro: " + (canalSeguro ? canalSeguro.uuid : "no hay") + " · rápido: " + (canalRapido ? canalRapido.uuid : "no hay"));
     estado("Conectada: " + (disp.name || "TP88"), true);
   } catch (e) {
     estado("Sin conectar");
@@ -389,10 +390,12 @@ $("btnConectar").onclick = async () => {
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviar(datos, alAvanzar) {
   const trozo = Math.max(20, parseInt($("trozo").value) || 180), pausa = Math.max(0, parseInt($("pausa").value) || 0);
-  const vel = Math.max(0, parseFloat($("vel").value) || 0);
   let aLaVez = Math.max(1, Math.min(16, parseInt($("alavez").value) || 1));
-  const sinRespuesta = escritura.properties.writeWithoutResponse;
-  const escribir = p => sinRespuesta ? escritura.writeValueWithoutResponse(p) : escritura.writeValueWithResponse(p);
+  const rapido = $("modo").value === "rapido" && canalRapido;
+  const canal = rapido ? canalRapido : (canalSeguro || canalRapido);
+  const sinRespuesta = rapido || !canal.properties.write;
+  const escribir = p => sinRespuesta ? canal.writeValueWithoutResponse(p) : canal.writeValueWithResponse(p);
+  const vel = rapido ? Math.max(0, parseFloat($("vel").value) || 0) : 0;
   const t0 = performance.now();
   let i = 0, n = 0;
   while (i < datos.length) {
@@ -418,7 +421,7 @@ async function enviar(datos, alAvanzar) {
   }
   alAvanzar && alAvanzar(1);
   const seg = (performance.now() - t0) / 1000;
-  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, trozo " + trozo + ", a la vez " + aLaVez + ", límite " + vel + " KB/s" + ", pausa " + pausa + ")");
+  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, trozo " + trozo + ", " + (rapido ? "modo rápido" : "modo seguro") + ", a la vez " + aLaVez + ", límite " + vel + " KB/s" + ", pausa " + pausa + ")");
 }
 
 $("btnEstado").onclick = async () => {
