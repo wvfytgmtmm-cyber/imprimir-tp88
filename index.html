@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v5</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v6</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -358,7 +358,7 @@ $("btnConectar").onclick = async () => {
     paso = "leer los canales Bluetooth";
     const servicios = await leerServicios(srv);
     if (!servicios.length) throw new Error("no encontré ningún canal Bluetooth conocido");
-    let elegida = null;
+    let elegida = null, notaElegida = 0;
     for (const s of servicios) {
       log("Servicio " + s.uuid);
       let cars = []; try { cars = await s.getCharacteristics(); } catch (e) { log("  (sin características) " + e.message); }
@@ -367,12 +367,14 @@ $("btnConectar").onclick = async () => {
         log("  " + c.uuid + (p.write ? " write" : "") + (p.writeWithoutResponse ? " writeNR" : "") + (p.notify ? " notify" : ""));
         if (p.notify) { try { await c.startNotifications(); c.addEventListener("characteristicvaluechanged", ev => {
           log("← " + Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ")); }); } catch (e) {} }
-        if ((p.write || p.writeWithoutResponse) && (!elegida || c.uuid.indexOf("ff02") >= 0)) elegida = c;
+        // preferir FF02 sin respuesta (el canal de Phomemo), luego cualquiera sin respuesta, luego con respuesta
+        const nota = (p.writeWithoutResponse ? 2 : p.write ? 1 : 0) + (/^(0000)?ff02/i.test(c.uuid) ? 10 : 0);
+        if (nota && nota > notaElegida) { elegida = c; notaElegida = nota; }
       }
     }
     if (!elegida) throw new Error("La impresora no tiene un canal de escritura conocido. Mira el registro en Avanzado.");
     escritura = elegida;
-    log("Escribo en " + elegida.uuid);
+    log("Escribo en " + elegida.uuid + (elegida.properties.writeWithoutResponse ? " (rápido, sin respuesta)" : " (con respuesta)"));
     estado("Conectada: " + (disp.name || "TP88"), true);
   } catch (e) {
     estado("Sin conectar");
