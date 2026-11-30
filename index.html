@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v10</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v11</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -58,7 +58,8 @@
     <div class="fila"><label><input type="radio" name="modo" value="max" checked> Lo más grande que quepa</label></div>
     <div class="fila"><label><input type="radio" name="modo" value="ancho"> Ancho exacto (cm)</label><input type="number" id="ancho" min="1" max="20.4" step="0.1" value="15"></div>
     <div class="fila"><button class="chico" id="menos">− 0,5 cm</button><button class="chico" id="mas">+ 0,5 cm</button><button class="chico" id="centrar">Centrar</button></div>
-    <p class="nota">Arrastra el diseño con el dedo para moverlo.</p>
+    <div class="fila"><label for="tam">Tamaño: <b id="tamTxt">–</b></label><input type="range" id="tam" min="1" max="20.4" step="0.1" value="15" style="width:100%"></div>
+    <p class="nota">Arrastra el diseño con un dedo para moverlo. Para agrandar o achicar: pellizca con dos dedos, arrastra una esquina roja o mueve la barra.</p>
     <div id="info">Todavía no hay diseño.</div>
     <div id="aviso"></div>
   </section>
@@ -231,6 +232,11 @@ function dibujar() {
     ctx.restore();
   }
   ctx.strokeStyle = "#dc3c1e"; ctx.setLineDash([2, 2]); ctx.strokeRect(ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc); ctx.setLineDash([]);
+  ctx.fillStyle = "#dc3c1e";
+  for (const [ex, ey] of esquinas(u)) { ctx.beginPath(); ctx.arc(ex, ey, 9, 0, 7); ctx.fill(); }
+  const maxCm = puntosACm(anchoMaximo());
+  $("tam").max = maxCm.toFixed(1); $("tam").value = puntosACm(u.w).toFixed(1);
+  $("tamTxt").textContent = puntosACm(u.w).toFixed(1) + " cm de ancho (máx. " + maxCm.toFixed(1) + ")";
   // textos
   const ancho = puntosACm(u.w).toFixed(1), altoD = puntosACm(u.h).toFixed(1);
   $("info").innerHTML = "Hoja: 21 × " + largo + " cm<br>Diseño: " + ancho + " ancho × " + altoD + " alto cm";
@@ -241,33 +247,67 @@ function dibujar() {
 }
 function actualizar() { cachePuntos = null; guardar(); dibujar(); }
 
-// arrastrar con el dedo
-let arrastre = null;
+// mover, pellizcar y estirar desde una esquina
+function esquinas(u) { const x = ox + u.x * esc, y = oy + u.y * esc, w = u.w * esc, h = u.h * esc; return [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]; }
+function anchoMaximo() { const { area } = hoja(); return st.img ? Math.min(area.w, area.h * st.img.width / st.img.height) : area.w; }
+function ponerAncho(cm, cx, cy) {   // cm de ancho; cx, cy = centro en puntos dentro del área
+  const max = puntosACm(anchoMaximo());
+  const pedido = cm;
+  cm = Math.max(1, Math.min(max, cm));
+  document.querySelector("input[name=modo][value=ancho]").checked = true;
+  $("ancho").value = cm.toFixed(1);
+  const nw = cmAPuntos(cm), nh = nw * st.img.height / st.img.width;
+  st.posManual = true; st.px = cx - nw / 2; st.py = cy - nh / 2;
+  actualizar();
+  if (pedido > max + 0.05) $("aviso").textContent = "Ya es lo más grande que cabe en una hoja de " + hoja().largo + " cm. Para hacerlo más grande, sube el largo de la hoja.";
+}
+const dedos = new Map(); let gesto = null;
+function puntoLienzo(e) { const r = lienzo.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+function centroDiseño(u) { return { cx: u.rx + u.w / 2, cy: u.ry + u.h / 2 }; }
+function empezarGesto() {
+  const u = ubicar(), ps = [...dedos.values()];
+  if (ps.length >= 2) {
+    gesto = { tipo: "pellizco", d0: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) || 1, w0: puntosACm(u.w), ...centroDiseño(u) };
+    return;
+  }
+  const p = ps[0];
+  const cerca = esquinas(u).some(([ex, ey]) => Math.hypot(p.x - ex, p.y - ey) < 30);
+  const sx = ox + (u.x + u.w / 2) * esc, sy = oy + (u.y + u.h / 2) * esc;
+  if (cerca) { gesto = { tipo: "esquina", sx, sy, d0: Math.hypot(p.x - sx, p.y - sy) || 1, w0: puntosACm(u.w), ...centroDiseño(u) }; return; }
+  const mx = (p.x - ox) / esc, my = (p.y - oy) / esc;
+  if (mx < u.x || mx > u.x + u.w || my < u.y || my > u.y + u.h) { gesto = null; return; }
+  gesto = { tipo: "mover", x: p.x, y: p.y, rx: u.rx, ry: u.ry };
+}
 lienzo.addEventListener("pointerdown", e => {
   if (!st.img) return;
-  const u = ubicar(), r = lienzo.getBoundingClientRect();
-  const mx = (e.clientX - r.left - ox) / esc, my = (e.clientY - r.top - oy) / esc;
-  if (mx < u.x || mx > u.x + u.w || my < u.y || my > u.y + u.h) return;
-  arrastre = { x: e.clientX, y: e.clientY, rx: u.rx, ry: u.ry }; lienzo.setPointerCapture(e.pointerId);
+  dedos.set(e.pointerId, puntoLienzo(e)); lienzo.setPointerCapture(e.pointerId);
+  empezarGesto();
 });
 lienzo.addEventListener("pointermove", e => {
-  if (!arrastre) return;
-  st.posManual = true; st.px = arrastre.rx + (e.clientX - arrastre.x) / esc; st.py = arrastre.ry + (e.clientY - arrastre.y) / esc;
-  const u = ubicar(); st.px = u.rx; st.py = u.ry;
-  cachePuntos = null; dibujar();
+  if (!dedos.has(e.pointerId) || !gesto) return;
+  dedos.set(e.pointerId, puntoLienzo(e));
+  const ps = [...dedos.values()];
+  if (gesto.tipo === "mover") {
+    st.posManual = true; st.px = gesto.rx + (ps[0].x - gesto.x) / esc; st.py = gesto.ry + (ps[0].y - gesto.y) / esc;
+    const u = ubicar(); st.px = u.rx; st.py = u.ry;
+    cachePuntos = null; dibujar();
+  } else if (gesto.tipo === "pellizco" && ps.length >= 2) {
+    const d = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
+    ponerAncho(gesto.w0 * d / gesto.d0, gesto.cx, gesto.cy);
+  } else if (gesto.tipo === "esquina") {
+    const d = Math.hypot(ps[0].x - gesto.sx, ps[0].y - gesto.sy);
+    ponerAncho(gesto.w0 * d / gesto.d0, gesto.cx, gesto.cy);
+  }
 });
-lienzo.addEventListener("pointerup", () => { arrastre = null; });
+function soltar(e) { dedos.delete(e.pointerId); if (dedos.size) empezarGesto(); else gesto = null; }
+lienzo.addEventListener("pointerup", soltar);
+lienzo.addEventListener("pointercancel", soltar);
+$("tam").addEventListener("input", () => { if (!st.img) return; const u = ubicar(), c = centroDiseño(u); ponerAncho(parseFloat($("tam").value), c.cx, c.cy); });
 
 function cambiarAncho(d) {
   if (!st.img) return;
-  const u = ubicar();
-  document.querySelector('input[name=modo][value=ancho]').checked = true;
-  const cx = u.rx + u.w / 2, cy = u.ry + u.h / 2;
-  const nuevo = Math.max(1, Math.min(20.4, parseFloat(puntosACm(u.w).toFixed(1)) + d));
-  $("ancho").value = nuevo.toFixed(1);
-  const nw = cmAPuntos(nuevo), nh = nw * st.img.height / st.img.width;
-  st.posManual = true; st.px = cx - nw / 2; st.py = cy - nh / 2;
-  actualizar();
+  const u = ubicar(), c = centroDiseño(u);
+  ponerAncho(parseFloat(puntosACm(u.w).toFixed(1)) + d, c.cx, c.cy);
 }
 $("mas").onclick = () => cambiarAncho(0.5);
 $("menos").onclick = () => cambiarAncho(-0.5);
