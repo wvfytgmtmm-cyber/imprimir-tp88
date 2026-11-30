@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v9</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v10</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -79,7 +79,7 @@
   <details>
     <summary>Avanzado (para pruebas)</summary>
     <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="180"></div>
-    <div class="fila"><label for="modo">Modo de envío</label><select id="modo"><option value="seguro">Seguro (confirma cada parte)</option><option value="rapido">Rápido FF02 (puede salir con rayas)</option></select></div>
+    <div class="fila"><label for="modo">Modo de envío</label><select id="modo"><option value="creditos">Rápido con control (recomendado)</option><option value="seguro">Seguro lento (confirma cada parte)</option><option value="rapido">Rápido FF02 (puede salir con rayas)</option></select></div>
     <div class="fila"><label for="vel">Velocidad máxima (KB/s, 0 = sin límite)</label><input type="number" id="vel" min="0" max="200" value="30"></div>
     <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="1"></div>
     <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="0"></div>
@@ -105,10 +105,10 @@ const $ = id => document.getElementById(id);
 const st = { img:null, posManual:false, px:0, py:0 };
 
 function guardar() {
-  try { localStorage.setItem("tp88v9", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
+  try { localStorage.setItem("tp88v10", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
 }
 function cargar() {
-  try { const g = JSON.parse(localStorage.getItem("tp88v9") || "{}");
+  try { const g = JSON.parse(localStorage.getItem("tp88v10") || "{}");
     for (const k of ["largo","densidad","trozo","modo","vel","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
 }
 
@@ -361,7 +361,7 @@ $("btnConectar").onclick = async () => {
     paso = "leer los canales Bluetooth";
     const servicios = await leerServicios(srv);
     if (!servicios.length) throw new Error("no encontré ningún canal Bluetooth conocido");
-    canalSeguro = null; canalRapido = null;
+    canalSeguro = null; canalRapido = null; creditos = 0; mtu = 0;
     for (const s of servicios) {
       log("Servicio " + s.uuid);
       let cars = []; try { cars = await s.getCharacteristics(); } catch (e) { log("  (sin características) " + e.message); }
@@ -369,7 +369,8 @@ $("btnConectar").onclick = async () => {
         const p = c.properties;
         log("  " + c.uuid + (p.write ? " write" : "") + (p.writeWithoutResponse ? " writeNR" : "") + (p.notify ? " notify" : ""));
         if (p.notify) { try { await c.startNotifications(); c.addEventListener("characteristicvaluechanged", ev => {
-          log("← " + Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ")); }); } catch (e) {} }
+          const v = new Uint8Array(ev.target.value.buffer); recibido(v);
+          if (!(v.length === 2 && v[0] === 1 && enviando)) log("← " + Array.from(v).map(b => b.toString(16).padStart(2, "0")).join(" ") + " (" + c.uuid.slice(0, 8) + ")"); }); } catch (e) {} }
         // seguro: el primero que confirma cada envío (49535343-6DAA, imprimió bien); rápido: FF02 sin confirmación
         if (p.write && !canalSeguro) canalSeguro = c;
         if (p.writeWithoutResponse && /^(0000)?ff02/i.test(c.uuid)) canalRapido = c;
@@ -388,10 +389,41 @@ $("btnConectar").onclick = async () => {
   }
 };
 
-let detener = false;
+let detener = false, enviando = false;
+// Control de flujo de la TP88 por FF02: "01 n" = puedo recibir n paquetes más; "02 lo hi" = tamaño máximo (MTU)
+let creditos = 0, mtu = 0, avisarCredito = null;
+function recibido(v) {
+  if (v.length === 2 && v[0] === 1) { creditos += v[1]; if (avisarCredito) { avisarCredito(); avisarCredito = null; } }
+  else if (v.length === 3 && v[0] === 2) mtu = v[1] | (v[2] << 8);
+}
+function esperarCredito(ms) {
+  return new Promise(r => { const t = setTimeout(() => { avisarCredito = null; r(false); }, ms); avisarCredito = () => { clearTimeout(t); r(true); }; });
+}
+async function enviarConCreditos(datos, alAvanzar) {
+  const tam = Math.max(20, Math.min(mtu ? mtu - 3 : 180, 509));
+  const t0 = performance.now(); let i = 0, n = 0, esperas = 0;
+  detener = false; enviando = true;
+  try {
+    while (i < datos.length) {
+      if (detener) throw new Error("detenido por ti (apaga y prende la impresora)");
+      if (creditos <= 0) { esperas++; if (!(await esperarCredito(4000))) throw new Error("la impresora dejó de pedir datos (créditos: " + creditos + "). Prueba el modo Seguro."); continue; }
+      creditos--;
+      await canalRapido.writeValueWithoutResponse(datos.slice(i, i + tam));
+      i += tam;
+      if (alAvanzar && (n++ % 10) === 0) alAvanzar(Math.min(i, datos.length) / datos.length);
+    }
+  } finally { enviando = false; }
+  alAvanzar && alAvanzar(1);
+  const seg = (performance.now() - t0) / 1000;
+  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, modo rápido con control, paquete " + tam + ", esperas " + esperas + ")");
+}
 $("btnDetener").onclick = () => { detener = true; };
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviar(datos, alAvanzar) {
+  if ($("modo").value === "creditos" && canalRapido) {
+    if (mtu || creditos) return enviarConCreditos(datos, alAvanzar);
+    log("La impresora no mandó créditos; uso el modo seguro");
+  }
   const trozo = Math.max(20, parseInt($("trozo").value) || 180), pausa = Math.max(0, parseInt($("pausa").value) || 0);
   let aLaVez = Math.max(1, Math.min(16, parseInt($("alavez").value) || 1));
   const rapido = $("modo").value === "rapido" && canalRapido;
