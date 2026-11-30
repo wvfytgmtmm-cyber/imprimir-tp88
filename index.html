@@ -22,6 +22,7 @@
   input[type=range] { width:100%; }
   select { font:inherit; font-size:16px; padding:8px; border-radius:8px; border:1px solid var(--borde); background:#fff; }
   .chico { width:auto; flex:0 0 auto; padding:8px 14px; }
+  .chico.activo { background:#dc3c1e; color:#fff; border-color:#dc3c1e; }
   #info { font-weight:700; color:var(--verde); font-size:15px; line-height:1.5; }
   #aviso { color:var(--rojo); font-size:14px; }
   #lienzo { width:100%; background:#555; border-radius:10px; touch-action:none; display:block; }
@@ -35,7 +36,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v12</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v13</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -43,8 +44,9 @@
   </section>
 
   <section>
-    <label class="boton" for="archivo">🖼️ Elegir diseño</label>
-    <input type="file" id="archivo" accept="image/*" hidden>
+    <label class="boton" for="archivo">🖼️ Agregar diseño(s)</label>
+    <input type="file" id="archivo" accept="image/*" multiple hidden>
+    <p class="nota">Puedes poner hasta 10 diseños en una hoja. Elige varios a la vez o agrégalos de uno en uno.</p>
   </section>
 
   <section>
@@ -54,14 +56,15 @@
   </section>
 
   <section>
-    <h2>2. Tamaño del diseño</h2>
-    <div class="fila"><label><input type="radio" name="modo" value="max" checked> Lo más grande que quepa</label></div>
-    <div class="fila"><label><input type="radio" name="modo" value="ancho"> Ancho exacto (cm)</label><input type="number" id="ancho" min="1" max="20.4" step="0.1" value="15"></div>
-    <div class="fila"><button class="chico" id="menos">− 0,5 cm</button><button class="chico" id="mas">+ 0,5 cm</button><button class="chico" id="centrar">Centrar</button></div>
+    <h2>2. Diseños</h2>
+    <div class="fila" id="lista" style="display:none"></div>
+    <div class="fila"><button class="chico" id="duplicar">Duplicar</button><button class="chico" id="quitar">Quitar</button><button class="chico" id="acomodar">Acomodar todos</button></div>
+    <div class="fila"><label for="ancho">Ancho exacto (cm)</label><input type="number" id="ancho" min="1" max="20.4" step="0.1" value="15"></div>
+    <div class="fila"><button class="chico" id="menos">− 0,5 cm</button><button class="chico" id="mas">+ 0,5 cm</button><button class="chico" id="maximo">Lo más grande</button><button class="chico" id="centrar">Centrar</button></div>
     <div class="fila"><label for="tam">Tamaño: <b id="tamTxt">–</b></label><input type="range" id="tam" min="1" max="20.4" step="0.1" value="15" style="width:100%"></div>
     <div class="fila"><button class="chico" id="giraIzq">⟲ 90°</button><button class="chico" id="giraDer">⟳ 90°</button><button class="chico" id="giraCero">Sin giro</button></div>
     <div class="fila"><label for="giro">Girar: <b id="giroTxt">0°</b></label><input type="range" id="giro" min="-180" max="180" step="1" value="0" style="width:100%"></div>
-    <p class="nota">Arrastra el diseño con un dedo para moverlo. Para agrandar o achicar: pellizca con dos dedos, arrastra una esquina roja o mueve la barra.</p>
+    <p class="nota">Toca un diseño para elegirlo (marco rojo) y arrástralo para moverlo. Para agrandar o achicar: pellizca con dos dedos, arrastra una esquina roja o mueve la barra.</p>
     <div id="info">Todavía no hay diseño.</div>
     <div id="aviso"></div>
   </section>
@@ -105,7 +108,10 @@ const cmAPuntos = cm => Math.round(cm / 2.54 * PPP);
 const puntosACm = p => (p / PPP * 2.54);
 const $ = id => document.getElementById(id);
 
-const st = { img:null, orig:null, ang:0, posManual:false, px:0, py:0 };
+// Varios diseños en la hoja. Cada uno: { orig, img (ya girada), ang, w (ancho en puntos), x, y (esquina dentro del área, en puntos) }
+const MAX_DISENOS = 10;
+const disenos = []; let sel = -1;
+const actual = () => disenos[sel] || null;
 
 function guardar() {
   try { localStorage.setItem("tp88v10", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
@@ -120,19 +126,16 @@ function hoja() {
   const alto = cmAPuntos(largo);
   return { largo, alto, area:{ x:MARGEN, y:MARGEN, w:ANCHO - 2*MARGEN, h:alto - 2*MARGEN } };
 }
-function modo() { return document.querySelector('input[name=modo]:checked').value; }
+function anchoMaximo(d) { const { area } = hoja(); return Math.min(area.w, area.h * d.img.width / d.img.height); }
 
-// Dónde va el diseño (en puntos de la hoja)
-function ubicar() {
-  const { area } = hoja(), img = st.img;
-  let w = modo() === "max" ? area.w : Math.min(cmAPuntos(parseFloat($("ancho").value) || 15), area.w);
-  let achicado = modo() === "ancho" && cmAPuntos(parseFloat($("ancho").value) || 0) > area.w + 1;
-  let h = w * img.height / img.width;
-  if (h > area.h) { w *= area.h / h; h = area.h; if (modo() === "ancho") achicado = true; }
-  let x = st.posManual ? st.px : (area.w - w) / 2, y = st.posManual ? st.py : 0;
-  x = Math.max(0, Math.min(x, area.w - w)); y = Math.max(0, Math.min(y, area.h - h));
-  return { x: area.x + x, y: area.y + y, w, h, rx: x, ry: y, achicado };
+// Dónde va un diseño (en puntos de la hoja); siempre dentro del área imprimible
+function ubicar(d) {
+  const { area } = hoja();
+  const w = Math.max(cmAPuntos(1), Math.min(d.w, anchoMaximo(d))), h = w * d.img.height / d.img.width;
+  const x = Math.max(0, Math.min(d.x, area.w - w)), y = Math.max(0, Math.min(d.y, area.h - h));
+  return { x: area.x + x, y: area.y + y, w, h, rx: x, ry: y };
 }
+function fijar(d) { const u = ubicar(d); d.w = u.w; d.x = u.rx; d.y = u.ry; }
 
 // ---------- Hoja completa a 203 ppp ----------
 function renderHoja() {
@@ -140,12 +143,13 @@ function renderHoja() {
   const c = document.createElement("canvas"); c.width = ANCHO; c.height = alto;
   const g = c.getContext("2d");
   g.fillStyle = "#fff"; g.fillRect(0, 0, ANCHO, alto);
-  if (st.img) {
-    const u = ubicar();
+  g.imageSmoothingQuality = "high";
+  g.globalCompositeOperation = "multiply";      // si se enciman, el blanco de uno no tapa al otro
+  for (const d of disenos) {
+    const u = ubicar(d);
     g.save();
-    g.imageSmoothingQuality = "high";
     if ($("espejo").checked) { g.translate(u.x * 2 + u.w, 0); g.scale(-1, 1); }
-    g.drawImage(st.img, u.x, u.y, u.w, u.h);
+    g.drawImage(d.img, u.x, u.y, u.w, u.h);
     g.restore();
   }
   return c;
@@ -189,7 +193,7 @@ function construir(p, w, h, densidad) {
 
 // ---------- Vista previa ----------
 const lienzo = $("lienzo"), ctx = lienzo.getContext("2d");
-let esc = 1, ox = 0, oy = 0, cachePuntos = null;
+let esc = 1, ox = 0, oy = 0, cachePuntos = null, avisoExtra = "";
 
 function dibujar() {
   const { largo, alto, area } = hoja();
@@ -214,11 +218,12 @@ function dibujar() {
   }
   ctx.setLineDash([4, 3]); ctx.strokeStyle = "#bbb";
   ctx.strokeRect(ox + area.x * esc, oy + area.y * esc, area.w * esc, area.h * esc); ctx.setLineDash([]);
-  if (!st.img) {
+  pintarLista();
+  if (!disenos.length) {
     ctx.fillStyle = "#999"; ctx.font = "15px sans-serif"; ctx.textAlign = "center";
-    ctx.fillText("Elige un diseño", ox + ANCHO * esc / 2, oy + alto * esc / 2); return;
+    ctx.fillText("Agrega un diseño", ox + ANCHO * esc / 2, oy + alto * esc / 2);
+    $("info").textContent = "Todavía no hay diseño."; $("aviso").textContent = ""; return;
   }
-  const u = ubicar();
   if ($("verPuntos").checked) {
     if (!cachePuntos) {
       const c = renderHoja(), p = aPuntos(c), id = new ImageData(ANCHO, alto);
@@ -228,88 +233,135 @@ function dibujar() {
     }
     ctx.drawImage(cachePuntos, ox, oy, ANCHO * esc, alto * esc);
   } else {
-    ctx.save();
-    if ($("espejo").checked) { ctx.translate((ox + u.x * esc) * 2 + u.w * esc, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(st.img, ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc);
+    ctx.save(); ctx.globalCompositeOperation = "multiply";
+    for (const d of disenos) {
+      const u = ubicar(d);
+      ctx.save();
+      if ($("espejo").checked) { ctx.translate((ox + u.x * esc) * 2 + u.w * esc, 0); ctx.scale(-1, 1); }
+      ctx.drawImage(d.img, ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc);
+      ctx.restore();
+    }
     ctx.restore();
   }
-  ctx.strokeStyle = "#dc3c1e"; ctx.setLineDash([2, 2]); ctx.strokeRect(ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc); ctx.setLineDash([]);
+  // marcos y números
+  disenos.forEach((d, i) => {
+    const u = ubicar(d), elegido = i === sel;
+    ctx.strokeStyle = elegido ? "#dc3c1e" : "#3c78d8"; ctx.lineWidth = elegido ? 1.5 : 1;
+    ctx.setLineDash(elegido ? [2, 2] : [5, 4]); ctx.strokeRect(ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc); ctx.setLineDash([]);
+    if (disenos.length > 1) {
+      ctx.fillStyle = elegido ? "#dc3c1e" : "#3c78d8"; ctx.beginPath(); ctx.arc(ox + u.x * esc + 11, oy + u.y * esc + 11, 10, 0, 7); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.fillText(i + 1, ox + u.x * esc + 11, oy + u.y * esc + 15);
+    }
+  });
+  ctx.lineWidth = 1;
+  const d = actual();
+  if (!d) return;
+  const u = ubicar(d);
   ctx.fillStyle = "#dc3c1e";
   for (const [ex, ey] of esquinas(u)) { ctx.beginPath(); ctx.arc(ex, ey, 9, 0, 7); ctx.fill(); }
-  const maxCm = puntosACm(anchoMaximo());
+  const maxCm = puntosACm(anchoMaximo(d));
   $("tam").max = maxCm.toFixed(1); $("tam").value = puntosACm(u.w).toFixed(1);
   $("tamTxt").textContent = puntosACm(u.w).toFixed(1) + " cm de ancho (máx. " + maxCm.toFixed(1) + ")";
-  // textos
+  $("giro").value = d.ang; $("giroTxt").textContent = d.ang + "°";
+  if (document.activeElement !== $("ancho")) $("ancho").value = puntosACm(u.w).toFixed(1);
   const ancho = puntosACm(u.w).toFixed(1), altoD = puntosACm(u.h).toFixed(1);
-  $("info").innerHTML = "Hoja: 21 × " + largo + " cm<br>Diseño: " + ancho + " ancho × " + altoD + " alto cm";
-  const ppp = st.img.width / (u.w / PPP);
-  $("aviso").textContent = u.achicado ? "No cabe al tamaño pedido; se achicó. Usa una hoja más larga o un ancho menor."
-    : (ppp < 120 ? "Ojo: la imagen tiene poca resolución para este tamaño y puede salir pixelada." : "");
-  if (modo() === "max") $("ancho").value = ancho;
+  $("info").innerHTML = "Hoja: 21 × " + largo + " cm · " + disenos.length + " diseño" + (disenos.length > 1 ? "s" : "") +
+    "<br>" + (disenos.length > 1 ? "Diseño " + (sel + 1) + ": " : "Diseño: ") + ancho + " ancho × " + altoD + " alto cm";
+  const ppp = d.img.width / (u.w / PPP);
+  $("aviso").textContent = avisoExtra || (ppp < 120 ? "Ojo: la imagen tiene poca resolución para este tamaño y puede salir pixelada." : "");
 }
 function actualizar() { cachePuntos = null; guardar(); dibujar(); }
 
+// botones 1, 2, 3… para elegir qué diseño se edita
+function pintarLista() {
+  const l = $("lista");
+  l.style.display = disenos.length > 1 ? "flex" : "none";
+  if (l.dataset.n == disenos.length && l.dataset.sel == sel) return;
+  l.dataset.n = disenos.length; l.dataset.sel = sel; l.innerHTML = "";
+  disenos.forEach((_, i) => {
+    const b = document.createElement("button"); b.className = "chico" + (i === sel ? " activo" : ""); b.textContent = "Diseño " + (i + 1);
+    b.onclick = () => { sel = i; avisoExtra = ""; dibujar(); };
+    l.appendChild(b);
+  });
+}
+
 // mover, pellizcar y estirar desde una esquina
 function esquinas(u) { const x = ox + u.x * esc, y = oy + u.y * esc, w = u.w * esc, h = u.h * esc; return [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]; }
-function anchoMaximo() { const { area } = hoja(); return st.img ? Math.min(area.w, area.h * st.img.width / st.img.height) : area.w; }
-function ponerAncho(cm, cx, cy) {   // cm de ancho; cx, cy = centro en puntos dentro del área
-  const max = puntosACm(anchoMaximo());
-  const pedido = cm;
+function centro(u) { return { cx: u.rx + u.w / 2, cy: u.ry + u.h / 2 }; }
+function ponerAncho(d, cm, cx, cy) {   // cm de ancho; cx, cy = centro en puntos dentro del área
+  const max = puntosACm(anchoMaximo(d)), pedido = cm;
   cm = Math.max(1, Math.min(max, cm));
-  document.querySelector("input[name=modo][value=ancho]").checked = true;
-  $("ancho").value = cm.toFixed(1);
-  const nw = cmAPuntos(cm), nh = nw * st.img.height / st.img.width;
-  st.posManual = true; st.px = cx - nw / 2; st.py = cy - nh / 2;
+  const nw = cmAPuntos(cm), nh = nw * d.img.height / d.img.width;
+  d.w = nw; d.x = cx - nw / 2; d.y = cy - nh / 2; fijar(d);
+  avisoExtra = pedido > max + 0.05 ? "Ya es lo más grande que cabe en una hoja de " + hoja().largo + " cm. Para hacerlo más grande, sube el largo de la hoja." : "";
   actualizar();
-  if (pedido > max + 0.05) $("aviso").textContent = "Ya es lo más grande que cabe en una hoja de " + hoja().largo + " cm. Para hacerlo más grande, sube el largo de la hoja.";
 }
 const dedos = new Map(); let gesto = null;
 function puntoLienzo(e) { const r = lienzo.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
-function centroDiseño(u) { return { cx: u.rx + u.w / 2, cy: u.ry + u.h / 2 }; }
+function disenoEn(p) {   // el de más arriba que esté bajo el dedo
+  const mx = (p.x - ox) / esc, my = (p.y - oy) / esc;
+  for (let i = disenos.length - 1; i >= 0; i--) { const u = ubicar(disenos[i]); if (mx >= u.x && mx <= u.x + u.w && my >= u.y && my <= u.y + u.h) return i; }
+  return -1;
+}
 function empezarGesto() {
-  const u = ubicar(), ps = [...dedos.values()];
+  const ps = [...dedos.values()];
+  let d = actual();
   if (ps.length >= 2) {
-    gesto = { tipo: "pellizco", d0: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) || 1, w0: puntosACm(u.w), ...centroDiseño(u) };
+    if (!d) { gesto = null; return; }
+    const u = ubicar(d);
+    gesto = { tipo: "pellizco", d0: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) || 1, w0: puntosACm(u.w), ...centro(u) };
     return;
   }
   const p = ps[0];
-  const cerca = esquinas(u).some(([ex, ey]) => Math.hypot(p.x - ex, p.y - ey) < 30);
-  const sx = ox + (u.x + u.w / 2) * esc, sy = oy + (u.y + u.h / 2) * esc;
-  if (cerca) { gesto = { tipo: "esquina", sx, sy, d0: Math.hypot(p.x - sx, p.y - sy) || 1, w0: puntosACm(u.w), ...centroDiseño(u) }; return; }
-  const mx = (p.x - ox) / esc, my = (p.y - oy) / esc;
-  if (mx < u.x || mx > u.x + u.w || my < u.y || my > u.y + u.h) { gesto = null; return; }
+  if (d) {
+    const u = ubicar(d);
+    if (esquinas(u).some(([ex, ey]) => Math.hypot(p.x - ex, p.y - ey) < 30)) {
+      const sx = ox + (u.x + u.w / 2) * esc, sy = oy + (u.y + u.h / 2) * esc;
+      gesto = { tipo: "esquina", sx, sy, d0: Math.hypot(p.x - sx, p.y - sy) || 1, w0: puntosACm(u.w), ...centro(u) }; return;
+    }
+  }
+  const i = disenoEn(p);
+  if (i < 0) { gesto = null; return; }
+  if (i !== sel) { sel = i; avisoExtra = ""; dibujar(); }
+  d = actual(); const u = ubicar(d);
   gesto = { tipo: "mover", x: p.x, y: p.y, rx: u.rx, ry: u.ry };
 }
 lienzo.addEventListener("pointerdown", e => {
-  if (!st.img) return;
+  if (!disenos.length) return;
   dedos.set(e.pointerId, puntoLienzo(e)); lienzo.setPointerCapture(e.pointerId);
   empezarGesto();
 });
 lienzo.addEventListener("pointermove", e => {
   if (!dedos.has(e.pointerId) || !gesto) return;
   dedos.set(e.pointerId, puntoLienzo(e));
-  const ps = [...dedos.values()];
+  const ps = [...dedos.values()], d = actual();
+  if (!d) return;
   if (gesto.tipo === "mover") {
-    st.posManual = true; st.px = gesto.rx + (ps[0].x - gesto.x) / esc; st.py = gesto.ry + (ps[0].y - gesto.y) / esc;
-    const u = ubicar(); st.px = u.rx; st.py = u.ry;
+    d.x = gesto.rx + (ps[0].x - gesto.x) / esc; d.y = gesto.ry + (ps[0].y - gesto.y) / esc; fijar(d);
     cachePuntos = null; dibujar();
   } else if (gesto.tipo === "pellizco" && ps.length >= 2) {
-    const d = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
-    ponerAncho(gesto.w0 * d / gesto.d0, gesto.cx, gesto.cy);
+    const dist = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
+    ponerAncho(d, gesto.w0 * dist / gesto.d0, gesto.cx, gesto.cy);
   } else if (gesto.tipo === "esquina") {
-    const d = Math.hypot(ps[0].x - gesto.sx, ps[0].y - gesto.sy);
-    ponerAncho(gesto.w0 * d / gesto.d0, gesto.cx, gesto.cy);
+    const dist = Math.hypot(ps[0].x - gesto.sx, ps[0].y - gesto.sy);
+    ponerAncho(d, gesto.w0 * dist / gesto.d0, gesto.cx, gesto.cy);
   }
 });
 function soltar(e) { dedos.delete(e.pointerId); if (dedos.size) empezarGesto(); else gesto = null; }
 lienzo.addEventListener("pointerup", soltar);
 lienzo.addEventListener("pointercancel", soltar);
-$("tam").addEventListener("input", () => { if (!st.img) return; const u = ubicar(), c = centroDiseño(u); ponerAncho(parseFloat($("tam").value), c.cx, c.cy); });
+$("tam").addEventListener("input", () => { const d = actual(); if (!d) return; const c = centro(ubicar(d)); ponerAncho(d, parseFloat($("tam").value), c.cx, c.cy); });
+$("ancho").addEventListener("change", () => { const d = actual(); if (!d) return; const c = centro(ubicar(d)); ponerAncho(d, parseFloat($("ancho").value) || 1, c.cx, c.cy); });
 
-function cambiarAncho(d) {
-  if (!st.img) return;
-  const u = ubicar(), c = centroDiseño(u);
-  ponerAncho(parseFloat(puntosACm(u.w).toFixed(1)) + d, c.cx, c.cy);
+function cambiarAncho(delta) {
+  const d = actual(); if (!d) return;
+  const u = ubicar(d), c = centro(u);
+  ponerAncho(d, parseFloat(puntosACm(u.w).toFixed(1)) + delta, c.cx, c.cy);
+}
+function loMasGrande() {
+  const d = actual(); if (!d) return;
+  const c = centro(ubicar(d));
+  ponerAncho(d, puntosACm(anchoMaximo(d)), c.cx, c.cy);
 }
 // girar: se arma una imagen nueva ya girada (fondo blanco = no imprime)
 function imagenGirada(img, ang) {
@@ -323,38 +375,106 @@ function imagenGirada(img, ang) {
 }
 let giroPendiente = null;
 function girarA(ang) {
-  if (!st.orig) return;
+  const d = actual(); if (!d) return;
   ang = ((ang + 540) % 360) - 180; if (ang === -180) ang = 180;
   $("giro").value = ang; $("giroTxt").textContent = ang + "°";
   if (giroPendiente !== null) { giroPendiente = ang; return; }
   giroPendiente = ang;
   requestAnimationFrame(() => {
     const a = giroPendiente; giroPendiente = null;
-    const u = ubicar(), c = centroDiseño(u);
+    const u = ubicar(d), c = centro(u);
     // si solo se ha girado (sin cambiar tamaño), conservar el tamaño pedido aunque al girar se haya achicado
-    const cmPorPx = (st.trasGiro && Math.abs(u.w - st.trasGiro) < 2) ? st.cmPxGiro : puntosACm(u.w) / st.img.width;
-    st.ang = a; st.img = imagenGirada(st.orig, a);
-    ponerAncho(cmPorPx * st.img.width, c.cx, c.cy);
-    st.trasGiro = ubicar().w; st.cmPxGiro = cmPorPx;
+    const cmPorPx = (d.trasGiro && Math.abs(u.w - d.trasGiro) < 2) ? d.cmPxGiro : puntosACm(u.w) / d.img.width;
+    d.ang = a; d.img = imagenGirada(d.orig, a);
+    ponerAncho(d, cmPorPx * d.img.width, c.cx, c.cy);
+    d.trasGiro = ubicar(d).w; d.cmPxGiro = cmPorPx;
   });
 }
-$("giraIzq").onclick = () => girarA(Math.round(st.ang / 90) * 90 - 90);
-$("giraDer").onclick = () => girarA(Math.round(st.ang / 90) * 90 + 90);
+$("giraIzq").onclick = () => { const d = actual(); if (d) girarA(Math.round(d.ang / 90) * 90 - 90); };
+$("giraDer").onclick = () => { const d = actual(); if (d) girarA(Math.round(d.ang / 90) * 90 + 90); };
 $("giraCero").onclick = () => girarA(0);
 $("giro").addEventListener("input", () => girarA(parseInt($("giro").value)));
 $("mas").onclick = () => cambiarAncho(0.5);
 $("menos").onclick = () => cambiarAncho(-0.5);
-$("centrar").onclick = () => { st.posManual = false; actualizar(); };
-for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "modo", "vel", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
+$("maximo").onclick = loMasGrande;
+$("centrar").onclick = () => { const d = actual(); if (!d) return; const { area } = hoja(), u = ubicar(d); d.x = (area.w - u.w) / 2; fijar(d); actualizar(); };
+$("quitar").onclick = () => {
+  if (!actual()) return;
+  disenos.splice(sel, 1); sel = Math.min(sel, disenos.length - 1); avisoExtra = ""; actualizar();
+};
+$("duplicar").onclick = () => {
+  const d = actual(); if (!d) return;
+  if (disenos.length >= MAX_DISENOS) return alert("Máximo " + MAX_DISENOS + " diseños por hoja.");
+  const n = { ...d }; disenos.push(n); sel = disenos.length - 1;
+  avisoExtra = ""; if (colocarLibre(n)) actualizar(); else acomodar();
+};
+$("acomodar").onclick = () => { acomodar(); };
+
+// Acomoda todos en filas, de arriba abajo, con 3 mm de separación. Si no caben, los achica a todos por igual.
+function empacar(f) {   // devuelve las posiciones si caben con el factor f, o null
+  const { area } = hoja(), sep = cmAPuntos(0.3), pos = [];
+  let x = 0, y = 0, altoFila = 0;
+  for (const d of disenos) {
+    const w = Math.min(d.w * f, anchoMaximo(d)), h = w * d.img.height / d.img.width;
+    if (x > 0 && x + w > area.w) { x = 0; y += altoFila + sep; altoFila = 0; }
+    if (y + h > area.h || w > area.w) return null;
+    pos.push({ w, x, y }); x += w + sep; altoFila = Math.max(altoFila, h);
+  }
+  return pos;
+}
+function acomodar() {
+  if (!disenos.length) return;
+  disenos.forEach(fijar);
+  let f = 1, pos = empacar(f);
+  while (!pos && f > 0.05) { f *= 0.97; pos = empacar(f); }
+  if (!pos) { avisoExtra = "No caben todos; quita alguno o usa una hoja más larga."; actualizar(); return; }
+  disenos.forEach((d, i) => { d.w = pos[i].w; d.x = pos[i].x; d.y = pos[i].y; fijar(d); });
+  avisoExtra = f < 0.999 ? "Para que quepan todos, se achicaron al " + Math.round(f * 100) + "% de su tamaño." : "";
+  actualizar();
+}
+// Busca un hueco libre para un diseño nuevo (de arriba abajo, de izquierda a derecha)
+function colocarLibre(d) {
+  const { area } = hoja(), sep = cmAPuntos(0.3), u = ubicar(d), paso = cmAPuntos(0.5);
+  const otros = disenos.filter(o => o !== d).map(ubicar);
+  for (let y = 0; y + u.h <= area.h; y += paso)
+    for (let x = 0; x + u.w <= area.w; x += paso) {
+      const choca = otros.some(o => x < o.rx + o.w + sep && x + u.w + sep > o.rx && y < o.ry + o.h + sep && y + u.h + sep > o.ry);
+      if (!choca) { d.x = x; d.y = y; fijar(d); return true; }
+    }
+  d.x = 0; d.y = 0; fijar(d);
+  avisoExtra = "No hay espacio libre: el diseño nuevo quedó encima de otro. Achícalo o usa \"Acomodar todos\".";
+  return false;
+}
+
+for (const id of ["largo", "espejo", "tramado", "densidad", "verPuntos", "trozo", "modo", "vel", "alavez", "pausa"]) $(id).addEventListener("input", actualizar);
 $("umbral").addEventListener("input", () => { $("umbralTxt").textContent = $("umbral").value; actualizar(); });
-document.querySelectorAll('input[name=modo]').forEach(r => r.addEventListener("change", () => { if (modo() === "max") st.posManual = false; actualizar(); }));
 window.addEventListener("resize", dibujar);
 
-$("archivo").addEventListener("change", e => {
-  const f = e.target.files[0]; if (!f) return;
-  const img = new Image();
-  img.onload = () => { st.orig = img; st.img = img; st.ang = 0; $("giro").value = 0; $("giroTxt").textContent = "0°"; st.posManual = false; actualizar(); };
-  img.src = URL.createObjectURL(f);
+function cargarImagen(f) {
+  return new Promise(r => { const img = new Image(); img.onload = () => r(img); img.onerror = () => r(null); img.src = URL.createObjectURL(f); });
+}
+$("archivo").addEventListener("change", async e => {
+  const archivos = [...e.target.files]; e.target.value = "";
+  if (!archivos.length) return;
+  const libres = MAX_DISENOS - disenos.length;
+  if (libres <= 0) return alert("Ya hay " + MAX_DISENOS + " diseños, que es el máximo por hoja.");
+  if (archivos.length > libres) alert("Solo caben " + MAX_DISENOS + " diseños por hoja; agrego los primeros " + libres + ".");
+  avisoExtra = ""; let sinHueco = false;
+  for (const f of archivos.slice(0, libres)) {
+    const img = await cargarImagen(f); if (!img) continue;
+    const d = { orig: img, img, ang: 0, w: 0, x: 0, y: 0 };
+    const { area } = hoja();
+    if (!disenos.length && archivos.length === 1) {
+      d.w = anchoMaximo(d); d.x = (area.w - Math.min(d.w, area.w)) / 2; d.y = 0;   // uno solo: lo más grande que quepa
+      disenos.push(d); fijar(d);
+    } else {
+      // varios: un tamaño razonable (la mitad del ancho, o menos si es muy alto) y en un hueco libre
+      d.w = Math.min(anchoMaximo(d), area.w / 2 - cmAPuntos(0.2), area.h / 3 * d.img.width / d.img.height);
+      disenos.push(d); fijar(d); if (!colocarLibre(d)) sinHueco = true;
+    }
+    sel = disenos.length - 1;
+  }
+  if (sinHueco) acomodar(); else actualizar();
 });
 
 // ---------- Bluetooth ----------
@@ -540,7 +660,7 @@ $("btnEstado").onclick = async () => {
 };
 
 $("btnImprimir").onclick = async () => {
-  if (!st.img) return alert("Primero elige un diseño.");
+  if (!disenos.length) return alert("Primero agrega un diseño.");
   if (!escritura) return alert("Primero conecta la impresora (botón azul de arriba).");
   const b = $("btnImprimir"), pr = $("progreso");
   b.disabled = true; b.textContent = "Preparando..."; pr.style.display = "block"; pr.value = 0;
