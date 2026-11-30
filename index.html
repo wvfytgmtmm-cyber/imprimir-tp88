@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v8</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v9</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -81,15 +81,16 @@
     <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="180"></div>
     <div class="fila"><label for="modo">Modo de envío</label><select id="modo"><option value="seguro">Seguro (confirma cada parte)</option><option value="rapido">Rápido FF02 (puede salir con rayas)</option></select></div>
     <div class="fila"><label for="vel">Velocidad máxima (KB/s, 0 = sin límite)</label><input type="number" id="vel" min="0" max="200" value="30"></div>
-    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="4"></div>
+    <div class="fila"><label for="alavez">Envíos a la vez</label><input type="number" id="alavez" min="1" max="16" value="1"></div>
     <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="0"></div>
-    <div class="fila"><button class="chico" id="btnEstado">Consultar estado</button></div>
+    <div class="fila"><button class="chico" id="btnPrueba">Prueba corta (4 cm)</button> <button class="chico" id="btnEstado">Consultar estado</button></div>
     <div id="registro"></div>
   </details>
 </main>
 
 <div id="barraFija"><div>
   <button id="btnImprimir">IMPRIMIR</button>
+  <button id="btnDetener" style="display:none;background:#c62828">DETENER</button>
   <progress id="progreso" max="100" value="0"></progress>
 </div></div>
 
@@ -104,10 +105,10 @@ const $ = id => document.getElementById(id);
 const st = { img:null, posManual:false, px:0, py:0 };
 
 function guardar() {
-  try { localStorage.setItem("tp88v8", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
+  try { localStorage.setItem("tp88v9", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, modo:$("modo").value, vel:$("vel").value, alavez:$("alavez").value, pausa:$("pausa").value })); } catch(e) {}
 }
 function cargar() {
-  try { const g = JSON.parse(localStorage.getItem("tp88v8") || "{}");
+  try { const g = JSON.parse(localStorage.getItem("tp88v9") || "{}");
     for (const k of ["largo","densidad","trozo","modo","vel","alavez","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
 }
 
@@ -387,6 +388,8 @@ $("btnConectar").onclick = async () => {
   }
 };
 
+let detener = false;
+$("btnDetener").onclick = () => { detener = true; };
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviar(datos, alAvanzar) {
   const trozo = Math.max(20, parseInt($("trozo").value) || 180), pausa = Math.max(0, parseInt($("pausa").value) || 0);
@@ -398,7 +401,9 @@ async function enviar(datos, alAvanzar) {
   const vel = rapido ? Math.max(0, parseFloat($("vel").value) || 0) : 0;
   const t0 = performance.now();
   let i = 0, n = 0;
+  detener = false;
   while (i < datos.length) {
+    if (detener) throw new Error("detenido por ti (apaga y prende la impresora)");
     if (aLaVez > 1) {
       // varios envíos sin esperar a que termine cada uno
       const inicios = [];
@@ -438,6 +443,15 @@ $("btnImprimir").onclick = async () => {
     await dormir(30);
     const { alto } = hoja();
     const datos = construir(aPuntos(renderHoja()), ANCHO, alto, parseInt($("densidad").value));
+    await mandar(datos);
+  } catch (e) { log("Error: " + textoError(e)); alert("No se pudo imprimir: " + textoError(e)); }
+  b.disabled = false; b.textContent = "IMPRIMIR"; pr.style.display = "none";
+};
+
+async function mandar(datos) {
+  const b = $("btnImprimir"), pr = $("progreso");
+  $("btnDetener").style.display = "block"; pr.style.display = "block"; pr.value = 0;
+  try {
     log("Enviando " + datos.length + " bytes");
     b.textContent = "Imprimiendo...";
     const t0 = Date.now();
@@ -445,8 +459,20 @@ $("btnImprimir").onclick = async () => {
     log("Listo en " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
     b.textContent = "✓ Enviado";
     await dormir(1500);
-  } catch (e) { log("Error: " + textoError(e)); alert("No se pudo imprimir: " + textoError(e)); }
-  b.disabled = false; b.textContent = "IMPRIMIR"; pr.style.display = "none";
+  } finally { $("btnDetener").style.display = "none"; }
+}
+
+$("btnPrueba").onclick = async () => {
+  if (!escritura) return alert("Primero conecta la impresora.");
+  const c = document.createElement("canvas"); c.width = ANCHO; c.height = 320;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = "#000"; g.lineWidth = 6; g.strokeRect(60, 20, ANCHO - 120, 280);
+  g.beginPath(); g.moveTo(60, 20); g.lineTo(ANCHO - 60, 300); g.moveTo(ANCHO - 60, 20); g.lineTo(60, 300); g.stroke();
+  g.fillStyle = "#000"; g.font = "bold 90px sans-serif"; g.textAlign = "center"; g.fillText("PRUEBA TP88", ANCHO / 2, 195);
+  const b = $("btnImprimir"); b.disabled = true; b.textContent = "Imprimiendo prueba...";
+  try { await mandar(construir(aPuntos(c), ANCHO, c.height, parseInt($("densidad").value))); }
+  catch (e) { log("Error: " + textoError(e)); alert("No se pudo imprimir: " + textoError(e)); }
+  b.disabled = false; b.textContent = "IMPRIMIR"; $("progreso").style.display = "none";
 };
 
 cargar(); dibujar();
