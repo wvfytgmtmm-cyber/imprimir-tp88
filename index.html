@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88</span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v2</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -282,7 +282,7 @@ $("archivo").addEventListener("change", e => {
 
 // ---------- Bluetooth ----------
 const SERVICIOS = [0xff00, 0xff10, 0xfff0, 0xffe0, 0xae30, 0xfee7, 0x18f0, 0xe0ff,
-  "49535343-fe7d-4ae5-8fa9-9fafd205e455", "e7810a71-73ae-499d-8c15-faa9aef0c3f2", "0000ff00-0000-1000-8000-00805f9b34fb"];
+  "49535343-fe7d-4ae5-8fa9-9fafd205e455", "e7810a71-73ae-499d-8c15-faa9aef0c3f2"];
 let disp = null, escritura = null;
 function log(t) { const r = $("registro"); r.textContent += t + "\n"; r.scrollTop = r.scrollHeight; }
 function estado(t, ok) { $("estado").textContent = t; $("estado").className = ok ? "ok" : ""; }
@@ -292,14 +292,49 @@ if (!navigator.bluetooth) {
   $("btnConectar").disabled = true;
 }
 
+// Bluefy a veces lanza errores sin mensaje: sacar todo lo que se pueda
+function textoError(e) {
+  if (e === undefined) return "error sin detalle (undefined)";
+  if (e === null) return "error null";
+  if (typeof e === "string") return e;
+  const partes = [];
+  if (e.name) partes.push(e.name);
+  if (e.message) partes.push(e.message);
+  if (e.code !== undefined) partes.push("código " + e.code);
+  if (!partes.length) { try { partes.push(JSON.stringify(e)); } catch (x) { partes.push(String(e)); } }
+  return partes.join(": ");
+}
+
+async function conectarGatt(d) {
+  for (let intento = 1; intento <= 3; intento++) {
+    try { log("Conectando (intento " + intento + ")..."); return await d.gatt.connect(); }
+    catch (e) { log("  falló: " + textoError(e)); if (intento === 3) throw e; await dormir(800); }
+  }
+}
+
+async function leerServicios(srv) {
+  try { const s = await srv.getPrimaryServices(); if (s && s.length) return s; log("getPrimaryServices vino vacío"); }
+  catch (e) { log("getPrimaryServices falló: " + textoError(e) + " → pruebo uno por uno"); }
+  const lista = [];
+  for (const u of SERVICIOS) {
+    try { lista.push(await srv.getPrimaryService(u)); log("  encontrado " + u); } catch (e) {}
+  }
+  return lista;
+}
+
 $("btnConectar").onclick = async () => {
+  let paso = "buscar la impresora";
   try {
     estado("Buscando...");
     disp = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICIOS });
-    log("Dispositivo: " + disp.name);
+    log("Dispositivo: " + disp.name + " (" + disp.id + ")");
     disp.addEventListener("gattserverdisconnected", () => { estado("Desconectada"); escritura = null; log("Se desconectó"); });
-    const srv = await disp.gatt.connect();
-    const servicios = await srv.getPrimaryServices();
+    paso = "conectar con la impresora";
+    estado("Conectando...");
+    const srv = await conectarGatt(disp);
+    paso = "leer los canales Bluetooth";
+    const servicios = await leerServicios(srv);
+    if (!servicios.length) throw new Error("no encontré ningún canal Bluetooth conocido");
     let elegida = null;
     for (const s of servicios) {
       log("Servicio " + s.uuid);
@@ -316,7 +351,13 @@ $("btnConectar").onclick = async () => {
     escritura = elegida;
     log("Escribo en " + elegida.uuid);
     estado("Conectada: " + (disp.name || "TP88"), true);
-  } catch (e) { estado("Sin conectar"); log("Error: " + e.message); alert("No se pudo conectar: " + e.message); }
+  } catch (e) {
+    estado("Sin conectar");
+    const t = textoError(e);
+    log("Error al " + paso + ": " + t);
+    document.querySelector("details").open = true;
+    alert("No se pudo " + paso + ":\n" + t + "\n\nAbajo, en \"Avanzado\", quedó el registro.");
+  }
 };
 
 const dormir = ms => new Promise(r => setTimeout(r, ms));
@@ -353,7 +394,7 @@ $("btnImprimir").onclick = async () => {
     log("Listo en " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
     b.textContent = "✓ Enviado";
     await dormir(1500);
-  } catch (e) { log("Error: " + e.message); alert("No se pudo imprimir: " + e.message); }
+  } catch (e) { log("Error: " + textoError(e)); alert("No se pudo imprimir: " + textoError(e)); }
   b.disabled = false; b.textContent = "IMPRIMIR"; pr.style.display = "none";
 };
 
