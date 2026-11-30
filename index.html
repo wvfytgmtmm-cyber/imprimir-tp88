@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Imprimir TP88</title>
+<style>
+  :root { --verde:#146e3c; --rojo:#be2814; --gris:#f2f2f2; --borde:#d0d0d0; --texto:#1c1c1c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#fff; color:var(--texto); }
+  header { background:#222; color:#fff; padding:12px 16px; font-weight:700; font-size:18px; display:flex; justify-content:space-between; align-items:center; }
+  #estado { font-size:13px; font-weight:600; padding:4px 10px; border-radius:20px; background:#555; }
+  #estado.ok { background:var(--verde); }
+  main { padding:12px 16px 120px; max-width:640px; margin:0 auto; }
+  section { margin-bottom:14px; }
+  h2 { font-size:15px; margin:14px 0 6px; }
+  button, .boton { font:inherit; font-size:16px; border:1px solid var(--borde); background:var(--gris); border-radius:10px; padding:12px; width:100%; cursor:pointer; color:var(--texto); text-align:center; display:block; }
+  button:disabled { opacity:.5; }
+  .fila { display:flex; gap:8px; align-items:center; margin:6px 0; flex-wrap:wrap; }
+  .fila label { flex:1 1 auto; }
+  input[type=number] { font:inherit; font-size:16px; width:90px; padding:8px; border:1px solid var(--borde); border-radius:8px; }
+  input[type=range] { width:100%; }
+  select { font:inherit; font-size:16px; padding:8px; border-radius:8px; border:1px solid var(--borde); background:#fff; }
+  .chico { width:auto; flex:0 0 auto; padding:8px 14px; }
+  #info { font-weight:700; color:var(--verde); font-size:15px; line-height:1.5; }
+  #aviso { color:var(--rojo); font-size:14px; }
+  #lienzo { width:100%; background:#555; border-radius:10px; touch-action:none; display:block; }
+  .nota { color:#777; font-size:13px; }
+  #barraFija { position:fixed; left:0; right:0; bottom:0; background:#eee; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--borde); }
+  #barraFija div { max-width:640px; margin:0 auto; }
+  #btnImprimir { background:var(--verde); color:#fff; font-weight:800; font-size:18px; border:none; }
+  progress { width:100%; height:14px; margin-top:6px; display:none; }
+  details { margin-top:18px; }
+  #registro { font-family:ui-monospace,Menlo,monospace; font-size:11px; background:#111; color:#9f9; padding:8px; border-radius:8px; white-space:pre-wrap; max-height:220px; overflow:auto; }
+</style>
+</head>
+<body>
+<header><span>Imprimir TP88</span><span id="estado">Sin conectar</span></header>
+<main>
+  <section>
+    <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
+    <p class="nota" id="notaBT"></p>
+  </section>
+
+  <section>
+    <label class="boton" for="archivo">🖼️ Elegir diseño</label>
+    <input type="file" id="archivo" accept="image/*" hidden>
+  </section>
+
+  <section>
+    <h2>1. La hoja</h2>
+    <div class="fila"><label for="largo">Largo de la hoja (cm)</label><input type="number" id="largo" min="5" max="100" step="0.5" value="35"></div>
+    <p class="nota">Ancho de la hoja: 21 cm.</p>
+  </section>
+
+  <section>
+    <h2>2. Tamaño del diseño</h2>
+    <div class="fila"><label><input type="radio" name="modo" value="max" checked> Lo más grande que quepa</label></div>
+    <div class="fila"><label><input type="radio" name="modo" value="ancho"> Ancho exacto (cm)</label><input type="number" id="ancho" min="1" max="20.4" step="0.1" value="15"></div>
+    <div class="fila"><button class="chico" id="menos">− 0,5 cm</button><button class="chico" id="mas">+ 0,5 cm</button><button class="chico" id="centrar">Centrar</button></div>
+    <p class="nota">Arrastra el diseño con el dedo para moverlo.</p>
+    <div id="info">Todavía no hay diseño.</div>
+    <div id="aviso"></div>
+  </section>
+
+  <canvas id="lienzo" width="600" height="1000"></canvas>
+
+  <section>
+    <h2>3. Opciones</h2>
+    <div class="fila"><label><input type="checkbox" id="espejo"> Espejo (invertir izquierda/derecha)</label></div>
+    <div class="fila"><label for="umbral">Intensidad del negro: <b id="umbralTxt">128</b></label></div>
+    <input type="range" id="umbral" min="20" max="240" value="128">
+    <div class="fila"><label><input type="checkbox" id="tramado"> Sombras con puntitos (para fotos)</label></div>
+    <div class="fila"><label for="densidad">Oscuridad de impresión</label>
+      <select id="densidad"><option value="4">Clara</option><option value="6" selected>Normal</option><option value="8">Oscura</option></select></div>
+    <div class="fila"><label><input type="checkbox" id="verPuntos"> Ver vista previa real (puntos que se imprimen)</label></div>
+  </section>
+
+  <details>
+    <summary>Avanzado (para pruebas)</summary>
+    <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="128"></div>
+    <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="10"></div>
+    <div class="fila"><button class="chico" id="btnEstado">Consultar estado</button></div>
+    <div id="registro"></div>
+  </details>
+</main>
+
+<div id="barraFija"><div>
+  <button id="btnImprimir">IMPRIMIR</button>
+  <progress id="progreso" max="100" value="0"></progress>
+</div></div>
+
+<script>
+"use strict";
+// ---------- Geometría de la TP88 ----------
+const PPP = 203, ANCHO = 1680, MARGEN = 24;           // 1680 puntos = 21 cm; margen 3 mm
+const cmAPuntos = cm => Math.round(cm / 2.54 * PPP);
+const puntosACm = p => (p / PPP * 2.54);
+const $ = id => document.getElementById(id);
+
+const st = { img:null, posManual:false, px:0, py:0 };
+
+function guardar() {
+  try { localStorage.setItem("tp88", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, pausa:$("pausa").value })); } catch(e) {}
+}
+function cargar() {
+  try { const g = JSON.parse(localStorage.getItem("tp88") || "{}");
+    for (const k of ["largo","densidad","trozo","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
+}
+
+function hoja() {
+  const largo = Math.min(100, Math.max(5, parseFloat($("largo").value) || 35));
+  const alto = cmAPuntos(largo);
+  return { largo, alto, area:{ x:MARGEN, y:MARGEN, w:ANCHO - 2*MARGEN, h:alto - 2*MARGEN } };
+}
+function modo() { return document.querySelector('input[name=modo]:checked').value; }
+
+// Dónde va el diseño (en puntos de la hoja)
+function ubicar() {
+  const { area } = hoja(), img = st.img;
+  let w = modo() === "max" ? area.w : Math.min(cmAPuntos(parseFloat($("ancho").value) || 15), area.w);
+  let achicado = modo() === "ancho" && cmAPuntos(parseFloat($("ancho").value) || 0) > area.w + 1;
+  let h = w * img.height / img.width;
+  if (h > area.h) { w *= area.h / h; h = area.h; if (modo() === "ancho") achicado = true; }
+  let x = st.posManual ? st.px : (area.w - w) / 2, y = st.posManual ? st.py : 0;
+  x = Math.max(0, Math.min(x, area.w - w)); y = Math.max(0, Math.min(y, area.h - h));
+  return { x: area.x + x, y: area.y + y, w, h, rx: x, ry: y, achicado };
+}
+
+// ---------- Hoja completa a 203 ppp ----------
+function renderHoja() {
+  const { alto } = hoja();
+  const c = document.createElement("canvas"); c.width = ANCHO; c.height = alto;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, ANCHO, alto);
+  if (st.img) {
+    const u = ubicar();
+    g.save();
+    g.imageSmoothingQuality = "high";
+    if ($("espejo").checked) { g.translate(u.x * 2 + u.w, 0); g.scale(-1, 1); }
+    g.drawImage(st.img, u.x, u.y, u.w, u.h);
+    g.restore();
+  }
+  return c;
+}
+
+// true = punto negro
+function aPuntos(c) {
+  const w = c.width, h = c.height, d = c.getContext("2d").getImageData(0, 0, w, h).data;
+  const gris = new Float32Array(w * h);
+  for (let i = 0, j = 0; j < gris.length; i += 4, j++) gris[j] = (d[i] * 299 + d[i+1] * 587 + d[i+2] * 114) / 1000;
+  const umbral = parseInt($("umbral").value), tramar = $("tramado").checked;
+  const r = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x, v = gris[k], negro = tramar ? v < 128 : v < umbral;
+    r[k] = negro ? 1 : 0;
+    if (!tramar) continue;
+    const e = v - (negro ? 0 : 255);                         // Floyd-Steinberg
+    if (x + 1 < w) gris[k + 1] += e * 7 / 16;
+    if (y + 1 < h) { if (x > 0) gris[k + w - 1] += e * 3 / 16; gris[k + w] += e * 5 / 16; if (x + 1 < w) gris[k + w + 1] += e / 16; }
+  }
+  return r;
+}
+
+// Comandos Phomemo (sacados del driver del fabricante) + imagen ESC/POS "GS v 0" en bloques de 255 filas
+function construir(p, w, h, densidad) {
+  const bpf = w >> 3, partes = [];
+  partes.push(Uint8Array.of(0x1B,0x40, 0x1F,0x11,0x02,densidad, 0x1F,0x11,0x37,0x96, 0x1F,0x11,0x88,0x02, 0x1F,0x11,0x35,0x00));
+  for (let fila = 0; fila < h; fila += 255) {
+    const n = Math.min(255, h - fila);
+    const b = new Uint8Array(8 + bpf * n);
+    b.set([0x1D,0x76,0x30,0x00, bpf & 255, bpf >> 8, n & 255, n >> 8]);
+    for (let y = 0; y < n; y++) for (let x = 0; x < w; x++)
+      if (p[(fila + y) * w + x]) b[8 + y * bpf + (x >> 3)] |= 0x80 >> (x & 7);
+    partes.push(b);
+  }
+  partes.push(Uint8Array.of(0x1B,0x64,0x02));
+  const total = partes.reduce((s, a) => s + a.length, 0), out = new Uint8Array(total);
+  let o = 0; for (const a of partes) { out.set(a, o); o += a.length; }
+  return out;
+}
+
+// ---------- Vista previa ----------
+const lienzo = $("lienzo"), ctx = lienzo.getContext("2d");
+let esc = 1, ox = 0, oy = 0, cachePuntos = null;
+
+function dibujar() {
+  const { largo, alto, area } = hoja();
+  const anchoCss = lienzo.clientWidth || 600;
+  const dpr = window.devicePixelRatio || 1;
+  esc = (anchoCss - 50) / ANCHO;
+  let altoCss = alto * esc + 30;
+  const maximo = Math.max(300, window.innerHeight * 0.75);
+  if (altoCss > maximo) { altoCss = maximo; esc = (altoCss - 30) / alto; }
+  lienzo.width = anchoCss * dpr; lienzo.height = altoCss * dpr; lienzo.style.height = altoCss + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#555"; ctx.fillRect(0, 0, anchoCss, altoCss);
+  ox = (anchoCss - ANCHO * esc) / 2 + 10; oy = 22;
+  ctx.fillStyle = "#fff"; ctx.fillRect(ox, oy, ANCHO * esc, alto * esc);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("Hoja 21 × " + largo + " cm", ox + ANCHO * esc / 2, 15);
+  // regla
+  ctx.strokeStyle = "#ccc"; ctx.fillStyle = "#ddd"; ctx.font = "10px sans-serif"; ctx.textAlign = "right";
+  for (let c = 0; c <= largo; c++) {
+    const y = oy + cmAPuntos(c) * esc; ctx.beginPath(); ctx.moveTo(ox - (c % 5 ? 4 : 9), y); ctx.lineTo(ox, y); ctx.stroke();
+    if (c % 5 === 0) ctx.fillText(c, ox - 11, y + 3);
+  }
+  ctx.setLineDash([4, 3]); ctx.strokeStyle = "#bbb";
+  ctx.strokeRect(ox + area.x * esc, oy + area.y * esc, area.w * esc, area.h * esc); ctx.setLineDash([]);
+  if (!st.img) {
+    ctx.fillStyle = "#999"; ctx.font = "15px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Elige un diseño", ox + ANCHO * esc / 2, oy + alto * esc / 2); return;
+  }
+  const u = ubicar();
+  if ($("verPuntos").checked) {
+    if (!cachePuntos) {
+      const c = renderHoja(), p = aPuntos(c), id = new ImageData(ANCHO, alto);
+      for (let i = 0; i < p.length; i++) { const v = p[i] ? 0 : 255; id.data[i*4] = id.data[i*4+1] = id.data[i*4+2] = v; id.data[i*4+3] = 255; }
+      const c2 = document.createElement("canvas"); c2.width = ANCHO; c2.height = alto; c2.getContext("2d").putImageData(id, 0, 0);
+      cachePuntos = c2;
+    }
+    ctx.drawImage(cachePuntos, ox, oy, ANCHO * esc, alto * esc);
+  } else {
+    ctx.save();
+    if ($("espejo").checked) { ctx.translate((ox + u.x * esc) * 2 + u.w * esc, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(st.img, ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc);
+    ctx.restore();
+  }
+  ctx.strokeStyle = "#dc3c1e"; ctx.setLineDash([2, 2]); ctx.strokeRect(ox + u.x * esc, oy + u.y * esc, u.w * esc, u.h * esc); ctx.setLineDash([]);
+  // textos
+  const ancho = puntosACm(u.w).toFixed(1), altoD = puntosACm(u.h).toFixed(1);
+  $("info").innerHTML = "Hoja: 21 × " + largo + " cm<br>Diseño: " + ancho + " ancho × " + altoD + " alto cm";
+  const ppp = st.img.width / (u.w / PPP);
+  $("aviso").textContent = u.achicado ? "No cabe al tamaño pedido; se achicó. Usa una hoja más larga o un ancho menor."
+    : (ppp < 120 ? "Ojo: la imagen tiene poca resolución para este tamaño y puede salir pixelada." : "");
+  if (modo() === "max") $("ancho").value = ancho;
+}
+function actualizar() { cachePuntos = null; guardar(); dibujar(); }
+
+// arrastrar con el dedo
+let arrastre = null;
+lienzo.addEventListener("pointerdown", e => {
+  if (!st.img) return;
+  const u = ubicar(), r = lienzo.getBoundingClientRect();
+  const mx = (e.clientX - r.left - ox) / esc, my = (e.clientY - r.top - oy) / esc;
+  if (mx < u.x || mx > u.x + u.w || my < u.y || my > u.y + u.h) return;
+  arrastre = { x: e.clientX, y: e.clientY, rx: u.rx, ry: u.ry }; lienzo.setPointerCapture(e.pointerId);
+});
+lienzo.addEventListener("pointermove", e => {
+  if (!arrastre) return;
+  st.posManual = true; st.px = arrastre.rx + (e.clientX - arrastre.x) / esc; st.py = arrastre.ry + (e.clientY - arrastre.y) / esc;
+  const u = ubicar(); st.px = u.rx; st.py = u.ry;
+  cachePuntos = null; dibujar();
+});
+lienzo.addEventListener("pointerup", () => { arrastre = null; });
+
+function cambiarAncho(d) {
+  if (!st.img) return;
+  const u = ubicar();
+  document.querySelector('input[name=modo][value=ancho]').checked = true;
+  const cx = u.rx + u.w / 2, cy = u.ry + u.h / 2;
+  const nuevo = Math.max(1, Math.min(20.4, parseFloat(puntosACm(u.w).toFixed(1)) + d));
+  $("ancho").value = nuevo.toFixed(1);
+  const nw = cmAPuntos(nuevo), nh = nw * st.img.height / st.img.width;
+  st.posManual = true; st.px = cx - nw / 2; st.py = cy - nh / 2;
+  actualizar();
+}
+$("mas").onclick = () => cambiarAncho(0.5);
+$("menos").onclick = () => cambiarAncho(-0.5);
+$("centrar").onclick = () => { st.posManual = false; actualizar(); };
+for (const id of ["largo", "ancho", "espejo", "tramado", "densidad", "verPuntos", "trozo", "pausa"]) $(id).addEventListener("input", actualizar);
+$("umbral").addEventListener("input", () => { $("umbralTxt").textContent = $("umbral").value; actualizar(); });
+document.querySelectorAll('input[name=modo]').forEach(r => r.addEventListener("change", () => { if (modo() === "max") st.posManual = false; actualizar(); }));
+window.addEventListener("resize", dibujar);
+
+$("archivo").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { st.img = img; st.posManual = false; actualizar(); };
+  img.src = URL.createObjectURL(f);
+});
+
+// ---------- Bluetooth ----------
+const SERVICIOS = [0xff00, 0xff10, 0xfff0, 0xffe0, 0xae30, 0xfee7, 0x18f0, 0xe0ff,
+  "49535343-fe7d-4ae5-8fa9-9fafd205e455", "e7810a71-73ae-499d-8c15-faa9aef0c3f2", "0000ff00-0000-1000-8000-00805f9b34fb"];
+let disp = null, escritura = null;
+function log(t) { const r = $("registro"); r.textContent += t + "\n"; r.scrollTop = r.scrollHeight; }
+function estado(t, ok) { $("estado").textContent = t; $("estado").className = ok ? "ok" : ""; }
+
+if (!navigator.bluetooth) {
+  $("notaBT").textContent = "Este navegador no permite Bluetooth. En iPhone abre esta página con la app Bluefy.";
+  $("btnConectar").disabled = true;
+}
+
+$("btnConectar").onclick = async () => {
+  try {
+    estado("Buscando...");
+    disp = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICIOS });
+    log("Dispositivo: " + disp.name);
+    disp.addEventListener("gattserverdisconnected", () => { estado("Desconectada"); escritura = null; log("Se desconectó"); });
+    const srv = await disp.gatt.connect();
+    const servicios = await srv.getPrimaryServices();
+    let elegida = null;
+    for (const s of servicios) {
+      log("Servicio " + s.uuid);
+      let cars = []; try { cars = await s.getCharacteristics(); } catch (e) { log("  (sin características) " + e.message); }
+      for (const c of cars) {
+        const p = c.properties;
+        log("  " + c.uuid + (p.write ? " write" : "") + (p.writeWithoutResponse ? " writeNR" : "") + (p.notify ? " notify" : ""));
+        if (p.notify) { try { await c.startNotifications(); c.addEventListener("characteristicvaluechanged", ev => {
+          log("← " + Array.from(new Uint8Array(ev.target.value.buffer)).map(b => b.toString(16).padStart(2, "0")).join(" ")); }); } catch (e) {} }
+        if ((p.write || p.writeWithoutResponse) && (!elegida || c.uuid.indexOf("ff02") >= 0)) elegida = c;
+      }
+    }
+    if (!elegida) throw new Error("La impresora no tiene un canal de escritura conocido. Mira el registro en Avanzado.");
+    escritura = elegida;
+    log("Escribo en " + elegida.uuid);
+    estado("Conectada: " + (disp.name || "TP88"), true);
+  } catch (e) { estado("Sin conectar"); log("Error: " + e.message); alert("No se pudo conectar: " + e.message); }
+};
+
+const dormir = ms => new Promise(r => setTimeout(r, ms));
+async function enviar(datos, alAvanzar) {
+  const trozo = Math.max(20, parseInt($("trozo").value) || 128), pausa = Math.max(0, parseInt($("pausa").value) || 0);
+  const sinRespuesta = escritura.properties.writeWithoutResponse;
+  for (let i = 0; i < datos.length; i += trozo) {
+    const parte = datos.slice(i, i + trozo);
+    if (sinRespuesta) await escritura.writeValueWithoutResponse(parte); else await escritura.writeValueWithResponse(parte);
+    if (pausa) await dormir(pausa);
+    if (alAvanzar && (i / trozo) % 20 === 0) alAvanzar(i / datos.length);
+  }
+  alAvanzar && alAvanzar(1);
+}
+
+$("btnEstado").onclick = async () => {
+  if (!escritura) return alert("Primero conecta la impresora.");
+  try { await enviar(Uint8Array.of(0x1F, 0x11, 0x11)); log("→ 1f 11 11 (consulta)"); } catch (e) { log("Error: " + e.message); }
+};
+
+$("btnImprimir").onclick = async () => {
+  if (!st.img) return alert("Primero elige un diseño.");
+  if (!escritura) return alert("Primero conecta la impresora (botón azul de arriba).");
+  const b = $("btnImprimir"), pr = $("progreso");
+  b.disabled = true; b.textContent = "Preparando..."; pr.style.display = "block"; pr.value = 0;
+  try {
+    await dormir(30);
+    const { alto } = hoja();
+    const datos = construir(aPuntos(renderHoja()), ANCHO, alto, parseInt($("densidad").value));
+    log("Enviando " + datos.length + " bytes");
+    b.textContent = "Imprimiendo...";
+    const t0 = Date.now();
+    await enviar(datos, f => { pr.value = Math.round(f * 100); });
+    log("Listo en " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
+    b.textContent = "✓ Enviado";
+    await dormir(1500);
+  } catch (e) { log("Error: " + e.message); alert("No se pudo imprimir: " + e.message); }
+  b.disabled = false; b.textContent = "IMPRIMIR"; pr.style.display = "none";
+};
+
+cargar(); dibujar();
+</script>
+</body>
+</html>
