@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v2</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v3</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -322,11 +322,33 @@ async function leerServicios(srv) {
   return lista;
 }
 
+// Distintas formas de pedir la lista de aparatos: algunos navegadores (Bluefy) rechazan alguna
+async function buscarImpresora() {
+  const SERV_STR = SERVICIOS.map(u => typeof u === "number" ? "0000" + u.toString(16).padStart(4, "0") + "-0000-1000-8000-00805f9b34fb" : u);
+  const formas = [
+    ["todos los aparatos + canales", { acceptAllDevices: true, optionalServices: SERVICIOS }],
+    ["todos los aparatos + canales (texto)", { acceptAllDevices: true, optionalServices: SERV_STR }],
+    ["por nombre", { filters: ["TP", "tp", "Phomemo", "PHOMEMO", "M08", "T0", "Q"].map(n => ({ namePrefix: n })), optionalServices: SERV_STR }],
+    ["por canal ff00", { filters: [{ services: [0xff00] }], optionalServices: SERV_STR }],
+    ["todos los aparatos, sin canales", { acceptAllDevices: true }],
+  ];
+  let ultimo;
+  for (const [nombre, op] of formas) {
+    try { log("Busco: " + nombre); return await navigator.bluetooth.requestDevice(op); }
+    catch (e) {
+      ultimo = e; const t = textoError(e); log("  falló: " + t);
+      if (/cancel/i.test(t)) throw e; // el usuario cerró la lista: no insistir
+    }
+  }
+  throw ultimo;
+}
+
 $("btnConectar").onclick = async () => {
   let paso = "buscar la impresora";
   try {
     estado("Buscando...");
-    disp = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICIOS });
+    try { log("Bluetooth disponible: " + await navigator.bluetooth.getAvailability()); } catch (e) { log("getAvailability: " + textoError(e)); }
+    disp = await buscarImpresora();
     log("Dispositivo: " + disp.name + " (" + disp.id + ")");
     disp.addEventListener("gattserverdisconnected", () => { estado("Desconectada"); escritura = null; log("Se desconectó"); });
     paso = "conectar con la impresora";
