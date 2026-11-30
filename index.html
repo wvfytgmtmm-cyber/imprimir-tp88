@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v3</small></span><span id="estado">Sin conectar</span></header>
+<header><span>Imprimir TP88 <small style="font-weight:400;opacity:.6;font-size:12px">v4</small></span><span id="estado">Sin conectar</span></header>
 <main>
   <section>
     <button id="btnConectar">🔵 Conectar impresora (Bluetooth)</button>
@@ -78,8 +78,8 @@
 
   <details>
     <summary>Avanzado (para pruebas)</summary>
-    <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="128"></div>
-    <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="10"></div>
+    <div class="fila"><label for="trozo">Bytes por envío</label><input type="number" id="trozo" min="20" max="512" value="180"></div>
+    <div class="fila"><label for="pausa">Pausa entre envíos (ms)</label><input type="number" id="pausa" min="0" max="200" value="0"></div>
     <div class="fila"><button class="chico" id="btnEstado">Consultar estado</button></div>
     <div id="registro"></div>
   </details>
@@ -101,10 +101,10 @@ const $ = id => document.getElementById(id);
 const st = { img:null, posManual:false, px:0, py:0 };
 
 function guardar() {
-  try { localStorage.setItem("tp88", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, pausa:$("pausa").value })); } catch(e) {}
+  try { localStorage.setItem("tp88v4", JSON.stringify({ largo:$("largo").value, densidad:$("densidad").value, trozo:$("trozo").value, pausa:$("pausa").value })); } catch(e) {}
 }
 function cargar() {
-  try { const g = JSON.parse(localStorage.getItem("tp88") || "{}");
+  try { const g = JSON.parse(localStorage.getItem("tp88v4") || "{}");
     for (const k of ["largo","densidad","trozo","pausa"]) if (g[k]) $(k).value = g[k]; } catch(e) {}
 }
 
@@ -384,8 +384,9 @@ $("btnConectar").onclick = async () => {
 
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviar(datos, alAvanzar) {
-  const trozo = Math.max(20, parseInt($("trozo").value) || 128), pausa = Math.max(0, parseInt($("pausa").value) || 0);
+  const trozo = Math.max(20, parseInt($("trozo").value) || 180), pausa = Math.max(0, parseInt($("pausa").value) || 0);
   const sinRespuesta = escritura.properties.writeWithoutResponse;
+  const t0 = performance.now();
   for (let i = 0; i < datos.length; i += trozo) {
     const parte = datos.slice(i, i + trozo);
     if (sinRespuesta) await escritura.writeValueWithoutResponse(parte); else await escritura.writeValueWithResponse(parte);
@@ -393,6 +394,8 @@ async function enviar(datos, alAvanzar) {
     if (alAvanzar && (i / trozo) % 20 === 0) alAvanzar(i / datos.length);
   }
   alAvanzar && alAvanzar(1);
+  const seg = (performance.now() - t0) / 1000;
+  if (datos.length > 1000) log("Enviado " + Math.round(datos.length/1024) + " KB en " + seg.toFixed(1) + " s (" + Math.round(datos.length/1024/seg) + " KB/s, trozo " + trozo + ", pausa " + pausa + ")");
 }
 
 $("btnEstado").onclick = async () => {
